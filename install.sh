@@ -2,20 +2,23 @@
 # Turnkey installer for the SEPolicy LSP (local-stdio mode). Run once from the repo root:
 #     bash install.sh [ROM_ROOT]
 # Creates the venv, installs deps, makes the launcher executable, installs the Kate syntax
-# definitions, writes ~/.config/sep-edit/local.env, and generates a ready-to-paste Kate config.
+# definitions, writes <repo>/.sep-edit/local.env, and generates a ready-to-paste Kate config. Only
 # Every path is derived from this script's location at the repo root; ROM_ROOT (the extracted ROM
 # tree, outside the checkout) is the one value that cannot be inferred -- pass it as the first
-# argument or fill it into local.env afterward. Re-running is safe.
+# argument or fill it into .sep-edit/local.env afterward. The Kate syntax defs are the one thing that
+# must leave the repo (Kate reads them only from ~/.local/share); everything else stays in the checkout.
 
 here="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"   # repo root
 server_dir="$here/lsp"
 launcher="$here/lsp/sep-local.sh"
 rom_root="${1:-}"
 
-: "${SEP_VENV:=$HOME/.venvs/sepolicy-lsp}"
+: "${SEP_VENV:=$here/.venv}"
 
 say() { printf '>> %s\n' "$*"; }
 die() { printf '!! %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] && [ -z "$SEP_ALLOW_ROOT" ] && die "run install.sh as your normal user, not root/sudo -- it installs a per-user venv and editor config, and running it as root puts them where your editor cannot see them. Set SEP_ALLOW_ROOT=1 to override."
 
 [ -f "$server_dir/sepolicy_lsp.py" ] || die "sepolicy_lsp.py not found under $server_dir; run from the repo root"
 
@@ -42,21 +45,22 @@ else
     say "Kate syntax definitions not found under $here/editor/syntax (skipped)"
 fi
 
-mkdir -p "$HOME/.config/sep-edit"
-env_file="$HOME/.config/sep-edit/local.env"
+cfg_dir="$here/.sep-edit"
+mkdir -p "$cfg_dir"
+env_file="$cfg_dir/local.env"
 {
-    echo "# Written by install.sh -- paths pinned to this checkout. ROM_ROOT is external to the checkout."
-    echo "SEP_SERVER=$server_dir"
-    echo "SEP_VENV=$SEP_VENV"
+    echo "# Written by install.sh. SEP_VENV/SEP_SERVER self-locate from the checkout; only SEP_ROM_ROOT is required."
     if [ -n "$rom_root" ]; then
         echo "SEP_ROM_ROOT=$rom_root"
     else
         echo "SEP_ROM_ROOT=   # <-- REQUIRED: extracted ROM root (the ancestor of etc/selinux)"
     fi
+    echo "# SEP_VENV=$SEP_VENV        # override the venv location"
+    echo "# SEP_SERVER=$server_dir    # override the lsp dir"
 } > "$env_file" || die "could not write $env_file"
 say "wrote $env_file"
 
-kate_json="$HOME/.config/sep-edit/kate-lspclient.json"
+kate_json="$cfg_dir/kate-lspclient.json"
 cat > "$kate_json" <<JSON
 {
     "servers": {

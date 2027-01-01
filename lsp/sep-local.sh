@@ -16,10 +16,11 @@
 # own path; readlink -f resolves a symlinked launcher back into the checkout.
 here="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
 
-env_file="${SEP_EDIT_ENV:-$HOME/.config/sep-edit/local.env}"
+repo_root="$(cd "$here/.." 2>/dev/null && pwd)"
+env_file="${SEP_EDIT_ENV:-$repo_root/.sep-edit/local.env}"
 [ -r "$env_file" ] && . "$env_file"
 
-: "${SEP_VENV:=$HOME/.venvs/sepolicy-lsp}"
+: "${SEP_VENV:=$repo_root/.venv}"
 : "${SEP_SERVER:=$here}"
 : "${SEP_ROM_ROOT:=}"
 
