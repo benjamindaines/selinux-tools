@@ -1,0 +1,16 @@
+# Runtime dependencies of the SEPolicy LSP server.
+#
+# Pinned to the versions the test suite is verified against. pygls 2.x is required: the server imports
+# LanguageServer from pygls.lsp.server, a module that does not exist in pygls 1.x.
+#
+# Distribution packages for both exist (Arch: python-pygls and python-lsprotocol, both in extra) and are the
+# lighter option when the system interpreter matches the one they were built against. They install into a
+# single versioned site-packages directory and are invisible to every other interpreter, so a virtual
+# environment is the portable route. See the "Installation" section of README.md.
+#
+# In a PyInstaller build both are bundled, so the installed binary is immune to a system Python upgrade.
+# lsprotocol reaches cattrs through runtime type introspection, which PyInstaller's static analysis does not
+# follow: a build needs --collect-all lsprotocol --collect-all cattrs --collect-all attrs.
+
+pygls==2.1.1
+lsprotocol==2025.0.0

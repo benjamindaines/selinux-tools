@@ -1,0 +1,85 @@
+name: lsp-server
+
+# Server-side build + test for the SEPolicy LSP: set up the venv and deps, syntax-check the shell launchers,
+# assert the OpenRC/foreign-session invariants that live outside pytest (ci/behavior-check.sh), then run the
+# Python test suite (lsp/tests), which covers the initialize handshake, persistent reconnect, fetch-on-open,
+# on_exit, and the edit-history recorder.
+#
+# Forgejo's API lists runs but serves no logs, so each run stores its own as an asset of the `ci-logs`
+# release (ci/publish-log.sh), readable with `repotool.sh run-log <n>`.
+
+on:
+  push:
+    paths:
+      - 'lsp/**'
+      - 'ci/**'
+      - '.forgejo/workflows/lsp-server.yml'
+  pull_request:
+    paths:
+      - 'lsp/**'
+      - 'ci/**'
+      - '.forgejo/workflows/lsp-server.yml'
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "Arguments passed to pytest; when set, narrows the run (e.g. -k init_options)"
+        required: false
+        default: ""
+      repeat:
+        description: "How often to run the suite, stopping at the first failure"
+        required: false
+        default: "1"
+
+# An explicit bash runs with pipefail, so `| tee` keeps a step's exit status.
+defaults:
+  run:
+    shell: bash
+
+env:
+  CI_LOG: /tmp/ci.log
+
+jobs:
+  lsp-server:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up venv and install dependencies
+        run: |
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip >/dev/null
+          pip install -r lsp/requirements.txt pytest 2>&1 | tee -a "$CI_LOG"
+          python -c "import pygls, lsprotocol; print('pygls/lsprotocol import OK')" 2>&1 | tee -a "$CI_LOG"
+
+      - name: Shell syntax (launcher build check)
+        run: |
+          sh -n lsp/networked/openrc/sep-daemon
+          sh -n lsp/networked/openrc/sep-bridge
+          sh -n lsp/networked/serve-lan.sh
+          bash -n lsp/networked/sep-session.sh
+          echo "shell syntax OK" | tee -a "$CI_LOG"
+
+      - name: Prescribed-behavior invariants
+        run: bash ci/behavior-check.sh 2>&1 | tee -a "$CI_LOG"
+
+      - name: Tests
+        env:
+          TESTS: ${{ inputs.tests }}
+          REPEAT: ${{ inputs.repeat || '1' }}
+        run: |
+          . .venv/bin/activate
+          read -ra args <<< "$TESTS"
+          for i in $(seq "$REPEAT"); do
+            echo "== pytest ${args[*]} ($i of $REPEAT)"
+            python -m pytest lsp/tests -q "${args[@]}" || exit 1
+          done 2>&1 | tee -a "$CI_LOG"
+
+      # A log that cannot be stored does not fail the run.
+      - name: Store the log
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+          STATUS: ${{ job.status }}
+        run: bash ci/publish-log.sh "$CI_LOG" || echo "log not stored"

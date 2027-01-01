@@ -1,0 +1,22 @@
+[Unit]
+# Read-only policy-file endpoint for the SEPolicy LSP fetch mode. Install once as a user service so the daemon
+# can pull the base CILs from this machine's tree with no per-repo or per-switch setup:
+#   cp sep-serve.py ~/.local/share/sepolicy-lsp/
+#   cp sep-serve.service ~/.config/systemd/user/
+#   systemctl --user enable --now sep-serve
+# Adjust ExecStart for the listen address/port and the allowed root. For mutual TLS append
+# --cert/--key/--ca. %h expands to the user's home directory.
+Description=SEPolicy LSP policy-file endpoint (sep-serve)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/env python3 %h/.local/share/sepolicy-lsp/sep-serve.py --host 0.0.0.0 --port 8003 --root %h
+Restart=on-failure
+# Read-only server; tighten the sandbox since it only ever reads policy files under the user's home.
+ProtectSystem=strict
+ReadOnlyPaths=%h
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

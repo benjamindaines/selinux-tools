@@ -1,0 +1,61 @@
+#!/sbin/openrc-run
+# SEPolicy LSP daemon (fetch mode) on a loopback TCP port, backgrounded by OpenRC.
+#
+# Install (proper openrc-run script, so a symlink is fine):
+#   ln -s /home/ben/selinux-tools/lsp/server/openrc/sep-daemon /etc/init.d/sep-daemon
+#   cp    /home/ben/selinux-tools/lsp/server/openrc/sep-lan.conf /etc/conf.d/sep-lan   # then edit it
+#   rc-update add sep-daemon default && rc-service sep-daemon start
+# Pair with sep-bridge, which fronts this loopback port over ws:// for Kate.
+#
+# Declarative form per the Alpine "Writing Init Scripts" guide: the daemon runs in the foreground, so
+# supervisor=supervise-daemon runs it under OpenRC's own supervisor, which respawns it if it exits for any
+# reason -- a crash, or an external kill (e.g. a stray sep-session --remote teardown). command_background was
+# replaced by this because start-stop-daemon launches once and does not restart, which left a killed daemon
+# down until manual intervention. No custom start()/stop(). These assignments live at the TOP LEVEL -- OpenRC
+# sources this script to read them, so they must not be wrapped in a start() function.
+
+[ -f /etc/conf.d/sep-lan ] && . /etc/conf.d/sep-lan
+
+: ${SEP_DIR:=/home/ben/selinux-tools/lsp/server}
+: ${SEP_USER:=ben}
+: ${TCP_PORT:=2087}
+: ${SEP_POLICYVERS:=33}
+
+# This script is sourced into OpenRC's shell during dependency caching and startup, so PATH must be extended,
+# not replaced: overwriting it drops OpenRC's helper bin and breaks ebegin/eend/shell_var. The server bin/
+# (venv python, secilc, websocat) is prepended; gitomic resolves from the inherited /bin. HOME is pinned so
+# gitomic's history repo lands in the user's home under the dropped-privilege start. Both inherit to the child.
+export PATH="${SEP_DIR}/bin:${PATH}"
+export HOME="/home/${SEP_USER%%:*}"
+
+# command_user drops to an unprivileged account that cannot write /var/log, so logs default under that user's
+# home. checkpath (start_pre, run as root) creates the directory with that ownership before the drop.
+: ${SEP_LOG_DIR:=/home/${SEP_USER%%:*}/log}
+
+command="${SEP_DIR}/bin/python"
+# The argument list is assembled incrementally so an unset POLICY_FETCH_BASE is omitted rather than word-split
+# into the following flag. In a single unquoted command_args string an empty "${POLICY_FETCH_BASE}" collapses to
+# nothing, so "--policy-fetch-base ${POLICY_FETCH_BASE} --secilc-policyvers" becomes "--policy-fetch-base
+# --secilc-policyvers": argparse then consumes --secilc-policyvers as the base value, rejects the stray argument,
+# and the daemon exits non-zero, which under supervise-daemon is a 3s respawn loop behind a bridge that is still
+# listening (presents as "connects but does nothing"). With the guard an unset base starts the daemon with no
+# fetch mode -- valid; the base is then supplied over the LSP initialize handshake once that channel is wired.
+command_args="${SEP_DIR}/sepolicy_lsp.py --tcp ${TCP_PORT}"
+[ -n "${POLICY_FETCH_BASE:-}" ] && command_args="${command_args} --policy-fetch-base ${POLICY_FETCH_BASE}"
+# Mutual TLS when configured in /etc/conf.d/sep-lan; plain HTTP otherwise.
+#[ -n "${POLICY_FETCH_CERT:-}" ] && command_args="${command_args} --policy-fetch-cert ${POLICY_FETCH_CERT} --policy-fetch-key ${POLICY_FETCH_KEY} --policy-fetch-ca ${POLICY_FETCH_CA}"
+command_args="${command_args} --secilc-policyvers ${SEP_POLICYVERS}"
+command_user="${SEP_USER}"
+supervisor="supervise-daemon"
+respawn_delay=3                 # wait between respawns, so a crash-on-start does not spin
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="${SEP_LOG_DIR}/${RC_SVCNAME}.log"
+error_log="${SEP_LOG_DIR}/${RC_SVCNAME}.log"
+
+start_pre() {
+	checkpath -d -m 0755 -o "${SEP_USER}" "${SEP_LOG_DIR}"
+}
+
+depend() {
+	need net
+}

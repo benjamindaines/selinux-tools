@@ -1,0 +1,12 @@
+{
+    "servers": {
+        "cil": {
+            "servers": {
+                "sepolicy": {
+                    "command": ["bash", "/home/ben/sepedit/lsp/sep-local.sh"],
+                    "root": ""
+                }
+            }
+        }
+    }
+}

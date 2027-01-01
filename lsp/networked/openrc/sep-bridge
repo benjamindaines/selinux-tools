@@ -1,0 +1,50 @@
+#!/sbin/openrc-run
+# websocat ws<->tcp bridge fronting the sep-daemon loopback port, backgrounded by OpenRC. Kate connects to
+# ws://<this-host>:${WS_PORT}/. Depends on sep-daemon (starts after, stops before it).
+#
+# Install:
+#   ln -s /home/ben/selinux-tools/lsp/server/openrc/sep-bridge /etc/init.d/sep-bridge
+#   rc-update add sep-bridge default && rc-service sep-bridge start
+#
+# Declarative supervise-daemon form, as with sep-daemon: OpenRC supervises websocat and respawns it if it exits
+# or is killed, so the bridge recovers without manual intervention. Assignments stay at the top level.
+#
+# --exit-on-eof + respawn_max=0 gives a fresh websocat per connection: websocat exits when the client
+# disconnects (releasing the ws-listen socket) and supervise-daemon immediately starts another on the same port.
+# This is the documented fix for the socket-leak-on-reconnect wedge -- a bare ws-listen without -E can leak the
+# listen socket across reconnects on this websocat build, which presents as "connects once, reboot to
+# reconnect"; a process that exits cannot leak it. One websocat serves one connection at a time, which fits the
+# single-client deployment; a multi-client bridge would revisit this (and the server-side ping variant below).
+
+[ -f /etc/conf.d/sep-lan ] && . /etc/conf.d/sep-lan
+
+: ${SEP_DIR:=/home/ben/selinux-tools/lsp/server}
+: ${SEP_USER:=ben}
+: ${TCP_PORT:=2087}
+: ${WS_PORT:=8082}
+: ${WS_BIND:=0.0.0.0}
+
+# Extend PATH rather than replace it (see sep-daemon): overwriting drops OpenRC's helper bin.
+export PATH="${SEP_DIR}/bin:${PATH}"
+
+# Logs under the service user's home; command_user cannot write /var/log. checkpath creates it in start_pre.
+: ${SEP_LOG_DIR:=/home/${SEP_USER%%:*}/log}
+
+# websocat from the system PATH, or the bundled copy under server/bin.
+command="$(command -v websocat 2>/dev/null || echo "${SEP_DIR}/bin/websocat")"
+command_args="--exit-on-eof --binary ws-listen:${WS_BIND}:${WS_PORT} tcp:127.0.0.1:${TCP_PORT}"
+command_user="${SEP_USER}"
+supervisor="supervise-daemon"
+respawn_delay=1                 # brief gap before the fresh websocat binds; an LSP client retries across it
+respawn_max=0                   # unlimited respawns -- one websocat per connection, never give up
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="${SEP_LOG_DIR}/${RC_SVCNAME}.log"
+error_log="${SEP_LOG_DIR}/${RC_SVCNAME}.log"
+
+start_pre() {
+	checkpath -d -m 0755 -o "${SEP_USER}" "${SEP_LOG_DIR}"
+}
+
+depend() {
+	need sep-daemon
+}
